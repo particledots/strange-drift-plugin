@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.2 (new panel look; waiting for a test in Logic on the Intel Mac)
+## 0.1.2 (new panel look; tested by Bryn in Logic on the Intel Mac, 2026-11-26: works. Not re-tested on the M4 Mac mini; look only)
 
 - Only the look changed: the "gold sections" look of Anamnesis 0.3.1. Black panel, gold hairline frames (Speed, Blend,
   Ripple, Tide, Glacier, MIDI out, View), cream knob caps in gold range arcs, blue lamps as the only colour, spaced

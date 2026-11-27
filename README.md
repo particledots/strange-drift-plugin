@@ -5,7 +5,7 @@ around two "wings" and switching between them at unpredictable moments, sent out
 modulation. Inspired by the feel of the Nonlinearcircuits Triple Sloths (v2) Eurorack module. All code is our own; it is
 not a port or copy of anything, and it is not affiliated with Nonlinearcircuits.
 
-Status: **version 0.1.2 (new panel look, waiting for a test in Logic on the Intel Mac).** Milestone 1 (0.1.1) was tested by Bryn in Logic on both Macs on 2026-11-19; 0.1.2 changes only the look.
+Status: **version 0.1.2 (new panel look): tested by Bryn in Logic on the Intel Mac (macOS 12.7.8, Logic 10.7.8) on 2026-11-26 and works.** Not re-tested on the M4 Mac mini, because it changes only the look. Milestone 1 (0.1.1) was tested on both Macs on 2026-11-19.
 
 - **M4 Mac mini** (macOS Tahoe, Logic Pro 11.2.2): every step passed on 0.1.1: install, lights at 512x, resizing,
   the mapper moving a synth's cutoff, sharing a track with Ogdoad, save and reopen, CPU (Logic's meter barely registers).
