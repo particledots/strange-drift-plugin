@@ -35,6 +35,7 @@ set(STRANGEDRIFT_PLUGIN_SOURCES
     Source/PluginProcessor.cpp
     Source/PluginEditor.h
     Source/PluginEditor.cpp
+    Source/Style.h
 )
 
 target_sources(StrangeDrift PRIVATE ${STRANGEDRIFT_PLUGIN_SOURCES})
@@ -48,6 +49,7 @@ target_compile_definitions(StrangeDrift PUBLIC
 target_link_libraries(StrangeDrift
     PRIVATE
         strangedrift_engine
+        DriftFonts
         juce::juce_audio_processors
         juce::juce_gui_basics
     PUBLIC
@@ -70,6 +72,6 @@ if(STRANGEDRIFT_BUILD_PREVIEW)
         JUCE_USE_CURL=0
     )
     target_link_libraries(StrangeDriftPreview
-        PRIVATE strangedrift_engine juce::juce_audio_processors juce::juce_gui_basics
+        PRIVATE strangedrift_engine DriftFonts juce::juce_audio_processors juce::juce_gui_basics
         PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 endif()

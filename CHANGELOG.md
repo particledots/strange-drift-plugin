@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.2 (new panel look; waiting for a test in Logic on the Intel Mac)
+
+- Only the look changed: the "gold sections" look of Anamnesis 0.3.1. Black panel, gold hairline frames (Speed, Blend,
+  Ripple, Tide, Glacier, MIDI out, View), cream knob caps in gold range arcs, blue lamps as the only colour, spaced
+  capitals, the title in Marcellus between two ornament lines. A light above its centre is blue, below it cream (before:
+  amber and blue).
+- Two gold flow lines: Speed to the three circuits (it moves them together), and the three circuits to Blend.
+- The fonts (Marcellus, Space Grotesk; free licence, in `plugin/Fonts`) are built into the plugin.
+- The window design size is 780 x 500 (was 780 x 470); resizing 80% to 200% and the saved width work as before.
+- The fixed artwork is drawn once into a stored picture; only the lights, bars, traces and trip times are drawn again.
+- No control renamed, reordered, re-ranged or removed; plugin and manufacturer codes, parameter ids, CC numbers and the
+  mapper (0.1.0) are unchanged; saved projects load as before.
+- New checks in the window-picture program: the title fits at every size (also in the drawn pixels), 45 texts fit their
+  room, and the live update is lighter than drawing the whole panel.
+
 ## 0.1.1 (milestone 1 finished: tested in Logic on the M4 Mac mini and the Intel Mac, 2026-11-19)
 
 - Tested by Bryn: the M4 Mac mini passed every step on 0.1.1; the Intel Mac passed the install, lights, resizing,

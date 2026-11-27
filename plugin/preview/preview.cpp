@@ -10,7 +10,9 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Parameters.h"
 
+#include <chrono>
 #include <iostream>
 #include <map>
 #include <set>
@@ -126,7 +128,7 @@ int main (int argc, char** argv)
 
         std::unique_ptr<DriftEditor> ed (dynamic_cast<DriftEditor*> (proc.createEditor()));
         expect (ed != nullptr, "editor opens");
-        expect (ed->getWidth() == DriftEditor::kWidth && ed->getHeight() == DriftEditor::kHeight, "window size 780 x 470");
+        expect (ed->getWidth() == DriftEditor::kWidth && ed->getHeight() == DriftEditor::kHeight, "window size 780 x 500");
 
         runBlocks (proc, 0.2, 512);
         snapshotTo (*ed, outDir.getChildFile ("strangedrift-window-default.png"));
@@ -230,9 +232,9 @@ int main (int argc, char** argv)
         const double a0 = ed->panel.lightsLayer().areaDrawn;
         const int f0 = ed->panel.lightsLayer().framesDrawn;
         pump (4.0);
-        const double share = (ed->panel.lightsLayer().areaDrawn - a0) / juce::jmax (1, ed->panel.lightsLayer().framesDrawn - f0) / (780.0 * 470.0);
+        const double share = (ed->panel.lightsLayer().areaDrawn - a0) / juce::jmax (1, ed->panel.lightsLayer().framesDrawn - f0) / ((double) DriftEditor::kWidth * DriftEditor::kHeight);
         std::cout << "window at 1x: " << juce::String (100.0 * share, 1) << "% of the panel drawn again per frame (0.1.0: 100%)" << std::endl;
-        expect (share > 0.002 && share < 0.25, "at 1x the window draws only what moved (" + juce::String (100.0 * share, 1) + "% of the panel per frame; 0.1.0 drew all of it)");
+        expect (share > 0.002 && share < 0.35, "at 1x the window draws only what moved (" + juce::String (100.0 * share, 1) + "% of the panel per frame; 0.1.0 drew all of it)");
 
         bool rising = true;
         for (int k = 1; k <= 100; ++k) rising = rising && DriftStyle::lightAlpha (k / 100.0) >= DriftStyle::lightAlpha ((k - 1) / 100.0);
@@ -250,11 +252,11 @@ int main (int argc, char** argv)
         auto clamp = [&] (int w, int h)
         {
             juce::Rectangle<int> b (0, 0, w, h);
-            con->checkBounds (b, juce::Rectangle<int> (0, 0, 780, 470), juce::Rectangle<int> (0, 0, 4000, 3000), false, false, false, true);
+            con->checkBounds (b, juce::Rectangle<int> (0, 0, DriftEditor::kWidth, DriftEditor::kHeight), juce::Rectangle<int> (0, 0, 4000, 3000), false, false, false, true);
             return b;
         };
         auto big = clamp (3000, 3000), small = clamp (100, 100), mid = clamp (1000, 1000);
-        expect (big.getWidth() <= 1560 && big.getHeight() <= 940 && small.getWidth() >= 624 && small.getHeight() >= 376
+        expect (big.getWidth() <= 1560 && big.getHeight() <= DriftEditor::heightForWidth (1560) && small.getWidth() >= 624 && small.getHeight() >= DriftEditor::heightForWidth (624)
                 && std::fabs ((double) mid.getWidth() / mid.getHeight() - ratio) < 0.01 && std::fabs ((double) big.getWidth() / big.getHeight() - ratio) < 0.01,
                 "size limits 80% to 200% and the proportions stay locked");
 
@@ -277,6 +279,110 @@ int main (int argc, char** argv)
             expect ((int) proc.getValueTreeState().state.getProperty (DriftEditor::widthProperty, -1) == sz.w, juce::String ("the ") + sz.name + " width is kept in the saved state");
             runBlocks (proc, 0.4, 512);
             snapshotTo (*ed, outDir.getChildFile (juce::String ("strangedrift-window-") + sz.name + ".png"));
+        }
+    }
+
+    // ---- the panel's look (0.1.2): title fit, text fit, stored artwork, drawing cost -----------------------------
+    {
+        using namespace DriftStyle;
+        const float tw = titleWidth();
+        expect (tw > 80.0f && tw <= titleRight - titleLeft, "title width " + juce::String (tw, 1) + " fits the title area (" + juce::String (titleRight - titleLeft, 0) + ")");
+        std::cout << "title \"STRANGE DRIFT\": " << juce::String (tw, 1) << " of " << juce::String (titleRight - titleLeft, 0) << " panel units" << std::endl;
+
+        // The title in the drawn pixels, at the smallest, a middle and the largest window size.
+        for (int width : { DriftEditor::kMinWidth, 1170, DriftEditor::kMaxWidth })
+        {
+            DriftProcessor proc; proc.prepareToPlay (48000.0, 512); proc.seedForChecks (3);
+            std::unique_ptr<DriftEditor> ed (dynamic_cast<DriftEditor*> (proc.createEditor()));
+            ed->setSize (width, DriftEditor::heightForWidth (width));
+            const float s = (float) width / (float) DriftEditor::kWidth;
+            const auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            int spill = 0, inside = 0;
+            for (int y = (int) (10 * s); y < (int) (40 * s); ++y)
+            {
+                for (int x = (int) std::ceil (titleLeft * s); x < (int) (titleRight * s); ++x)
+                    if (img.getPixelAt (x, y).getBrightness() > 0.6f) ++inside;
+                for (int x = (int) std::ceil ((ornamentLeftEnd + 1.5f) * s); x < (int) ((titleLeft - 0.5f) * s); ++x)
+                    if (img.getPixelAt (x, y).getBrightness() > 0.6f) ++spill;
+                for (int x = (int) std::ceil ((titleRight + 0.5f) * s); x < (int) ((ornamentRightStart - 1.5f) * s); ++x)
+                    if (img.getPixelAt (x, y).getBrightness() > 0.6f) ++spill;
+            }
+            expect (inside > 100 && spill == 0, "width " + juce::String (width) + ": title drawn inside its area (" + juce::String (inside) + " lit pixels inside, " + juce::String (spill) + " outside)");
+            expect (ed->panel.getBackdrop().getCachedComponentImage() != nullptr, "the fixed artwork is stored as a picture");
+        }
+
+        // Every text fits its room (panel units).
+        struct Fit { juce::String what; float width, room; };
+        std::vector<Fit> fits;
+        auto add = [&] (const juce::String& what, const juce::String& t, float spacing, float room) { fits.push_back ({ what + " \"" + t + "\"", textWidth (t, 11.0f, spacing), room }); };
+        const float tripRoom = cardW - 28.0f - textWidth ("TRIP", 11.0f, 1.5f) - 8.0f;
+        for (double speed : { 0.125, 1.0, 512.0 })
+            for (int c = 0; c < 3; ++c)
+                add ("trip time at " + juce::String (speed) + "x", juce::String::fromUTF8 ("\xe2\x89\x88 ") + DriftParams::durationText (strangedrift::kTripSeconds[c] / speed), 0.0f, tripRoom);
+        add ("trip", "held", 0.0f, tripRoom);
+        add ("speed read-out", juce::String::fromUTF8 ("1\xc3\x97 (as the module)"), 0.0f, 120.0f);
+        for (double f : { 0.125, 0.25, 0.5, 1.5, 4.0, 16.0, 512.0 }) add ("speed read-out", DriftParams::speedFactorText (f), 0.0f, 120.0f);
+        for (int c = 0; c < 2; ++c)
+            for (auto& n : DriftParams::nudgeFromNames[c])
+                add ("menu", "Nudge from: " + n.substring (0, 1).toLowerCase() + n.substring (1), 0.5f, cardW - 28.0f - 14.0f - 14.0f);
+        add ("label", "TIDE + GLACIER", 1.0f, 120.0f);
+        add ("label", juce::String::fromUTF8 ("\xe2\x88\x92 RIPPLE (Z)"), 1.0f, 120.0f);
+        add ("label", "Y FLIPPED", 1.0f, 60.0f);
+        add ("label", "CC 106", 1.0f, 60.0f);
+        add ("label", "LEFT TO WANDER ON ITS OWN", 0.6f, cardW - 24.0f);
+        add ("label", juce::String::fromUTF8 ("\xe2\x88\x92  NUDGE  +"), 2.0f, 94.0f);
+        add ("label", juce::String::fromUTF8 ("X ACROSS \xc2\xb7 Y UP"), 1.0f, cardW - 28.0f);
+        add ("label", juce::String::fromUTF8 ("14-BIT CC \xc2\xb7 YOUR NOTES PASS THROUGH"), 1.2f, 440.0f - 182.0f);
+        add ("label", "PARTICLEDOTS", 2.5f, 120.0f);
+        add ("label", "v0.1.2", 1.5f, 80.0f);
+        add ("button", "NEW START", 1.2f, 80.0f);
+        add ("button", "HOLD", 1.6f, 60.0f);
+        add ("button", "LIGHTS", 1.2f, 66.0f);
+        add ("button", "ORBITS", 1.2f, 66.0f);
+        add ("label", "SPEED", 2.0f, 100.0f);
+        int tooWide = 0; float tightest = 1.0e9f; juce::String tightName;
+        for (auto& f : fits)
+        {
+            if (f.width > f.room) { ++tooWide; std::cout << "FAIL: too wide: " << f.what << " " << juce::String (f.width, 1) << " of " << juce::String (f.room, 1) << std::endl; }
+            if (f.room - f.width < tightest) { tightest = f.room - f.width; tightName = f.what; }
+        }
+        expect (tooWide == 0, "every text fits its room (" + juce::String ((int) fits.size()) + " checked)");
+        std::cout << "panel texts: " << fits.size() << " checked, tightest spare room " << juce::String (tightest, 1) << " units: " << tightName << std::endl;
+
+        // Drawing cost: the 30-times-a-second update (the live areas only, over the stored picture) against drawing the
+        // whole panel every time (what 0.1.1 did).
+        DriftProcessor proc; proc.prepareToPlay (48000.0, 512); proc.seedForChecks (5);
+        runBlocks (proc, 1.0, 512);
+        for (int width : { 780, DriftEditor::kMaxWidth })
+        {
+            std::unique_ptr<DriftEditor> ed (dynamic_cast<DriftEditor*> (proc.createEditor()));
+            ed->setSize (width, DriftEditor::heightForWidth (width));
+            const float s = (float) width / (float) DriftEditor::kWidth;
+            juce::Image img (juce::Image::ARGB, ed->getWidth(), ed->getHeight(), true);
+            juce::RectangleList<int> live;
+            for (const auto& a : LightsLayer::liveAreas())
+                live.add (a.toFloat().transformedBy (juce::AffineTransform::scale (s)).getSmallestIntegerContainer());
+            auto timeIt = [&] (bool liveOnly, int n)
+            {
+                const auto t0 = std::chrono::steady_clock::now();
+                for (int i = 0; i < n; ++i)
+                {
+                    juce::Graphics g (img);
+                    if (liveOnly) g.reduceClipRegion (live);
+                    ed->paintEntireComponent (g, true);
+                }
+                return std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count() / n;
+            };
+            auto& backdrop = ed->panel.getBackdrop();
+            backdrop.setBufferedToImage (false);
+            timeIt (false, 3);
+            const double whole = timeIt (false, 20);
+            backdrop.setBufferedToImage (true);
+            timeIt (true, 3);
+            const double tick = timeIt (true, 60);
+            std::cout << "drawing at width " << width << ": live update (every live area at once) " << juce::String (tick, 2) << " ms, whole panel every time " << juce::String (whole, 2) << " ms" << std::endl;
+            expect (tick < 0.8 * whole, "width " + juce::String (width) + ": the live update (" + juce::String (tick, 2) + " ms) is lighter than drawing the whole panel (" + juce::String (whole, 2) + " ms)");
+            expect (tick < 6.0, "width " + juce::String (width) + ": the live update takes " + juce::String (tick, 2) + " ms (limit 6 ms; 30 updates a second)");
         }
     }
 

@@ -5,7 +5,7 @@ around two "wings" and switching between them at unpredictable moments, sent out
 modulation. Inspired by the feel of the Nonlinearcircuits Triple Sloths (v2) Eurorack module. All code is our own; it is
 not a port or copy of anything, and it is not affiliated with Nonlinearcircuits.
 
-Status: **version 0.1.1, milestone 1 finished: tested by Bryn in Logic on both Macs on 2026-11-19.**
+Status: **version 0.1.2 (new panel look, waiting for a test in Logic on the Intel Mac).** Milestone 1 (0.1.1) was tested by Bryn in Logic on both Macs on 2026-11-19; 0.1.2 changes only the look.
 
 - **M4 Mac mini** (macOS Tahoe, Logic Pro 11.2.2): every step passed on 0.1.1: install, lights at 512x, resizing,
   the mapper moving a synth's cutoff, sharing a track with Ogdoad, save and reopen, CPU (Logic's meter barely registers).
@@ -43,6 +43,15 @@ Status: **version 0.1.1, milestone 1 finished: tested by Bryn in Logic on both M
 - **Resizing**: drag the corner at the bottom right; 80% to 200% (624 x 376 to 1560 x 940), proportions locked, size
   saved with the project.
 - **MIDI out channel** (bottom left, default 15). Your own notes and every other message pass through untouched.
+
+## The panel (0.1.2)
+
+Black with gold hairlines, in framed sections: **Speed** (Speed, Hold, New start), **Blend** (+ and -), **Ripple**, **Tide**
+and **Glacier** (trip time, X / Y / Z lights and bars; Lean, Nudge and Nudge from on ripple and tide), **MIDI out**
+(channel) and **View** (Lights | Orbits). Cream knob caps sit inside gold range arcs. Blue lamps are the only colour: a
+light above its centre is blue, below it cream. Two gold flow lines show how the plugin works: Speed runs to all three
+circuits, and the three circuits run to Blend. Design size 780 x 500, resizable 80% to 200% as before. The fonts are
+built in. Moving controls on the panel does not touch the control list, so automation and saved projects are unaffected.
 
 ## How the outputs reach a knob in Logic
 

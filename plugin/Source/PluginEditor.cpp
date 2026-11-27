@@ -1,125 +1,201 @@
 #include "PluginEditor.h"
 #include "Parameters.h"
+#include <DriftFontData.h>
 
 #include <cmath>
 
 using namespace DriftStyle;
 
+// ------------------------------------------------------------------------------------------------ fonts
+
 namespace
 {
-    juce::Font font (float size) { return juce::Font (juce::FontOptions (size)); }
+    juce::Typeface::Ptr load (const char* data, int size)
+    {
+        return juce::Typeface::createSystemTypefaceFor (data, (size_t) size);
+    }
+    struct Faces
+    {
+        juce::Typeface::Ptr regular = load (DriftFontData::SpaceGroteskRegular_ttf, DriftFontData::SpaceGroteskRegular_ttfSize);
+        juce::Typeface::Ptr medium  = load (DriftFontData::SpaceGroteskMedium_ttf, DriftFontData::SpaceGroteskMedium_ttfSize);
+        juce::Typeface::Ptr title   = load (DriftFontData::MarcellusRegular_ttf, DriftFontData::MarcellusRegular_ttfSize);
+    };
+    Faces& faces() { static Faces f; return f; }
+
+    juce::Font make (juce::Typeface::Ptr face, float size, float spacing)
+    {
+        // If a font could not be read for any reason, fall back to the system font rather than draw nothing.
+        juce::FontOptions o = face != nullptr ? juce::FontOptions (face) : juce::FontOptions();
+        juce::Font f (o.withPointHeight (size));
+        if (spacing > 0.0f)
+            f = f.withExtraKerningFactor (spacing / f.getHeight());
+        return f;
+    }
+
+    const juce::Font& capsFont() { static const juce::Font f = font (11.0f, false, 2.0f); return f; }
+
+    // A path with softly rounded corners through the given points.
+    juce::Path run (std::initializer_list<juce::Point<float>> pts)
+    {
+        juce::Path p;
+        std::vector<juce::Point<float>> v (pts);
+        p.startNewSubPath (v[0]);
+        for (size_t i = 1; i < v.size(); ++i) p.lineTo (v[i]);
+        return p.createPathWithRoundedCorners (4.0f);
+    }
+    void stroke (juce::Graphics& g, const juce::Path& p, float w = 0.9f)
+    {
+        g.setColour (gold());
+        g.strokePath (p, juce::PathStrokeType (w));
+    }
+    void node (juce::Graphics& g, float x, float y)
+    {
+        g.setColour (panel());
+        g.fillEllipse (x - 2.6f, y - 2.6f, 5.2f, 5.2f);
+        g.setColour (gold());
+        g.drawEllipse (x - 2.6f, y - 2.6f, 5.2f, 5.2f, 0.9f);
+    }
+    void junction (juce::Graphics& g, float x, float y)
+    {
+        g.setColour (gold());
+        g.fillEllipse (x - 2.0f, y - 2.0f, 4.0f, 4.0f);
+    }
 
     juce::String utf8 (const char* s) { return juce::String::fromUTF8 (s); }
 
-    // Draws text with extra space between the letters (for the titles).
-    void drawSpaced (juce::Graphics& g, const juce::String& s, float x, float baseline, float size, float spacing)
+    const char* kCardNames[3] = { "RIPPLE", "TIDE", "GLACIER" };
+
+    // A level bar: rises above its centre line (blue) or falls below it (cream).
+    void drawBar (juce::Graphics& g, float cx, float top, float h, double v)
     {
-        auto f = font (size);
-        g.setFont (f);
-        for (auto ch : s)
+        const juce::Rectangle<float> bar (cx - 6.0f, top, 12.0f, h);
+        g.setColour (skirt());
+        g.fillRoundedRectangle (bar, 6.0f);
+        g.setColour (skirtLine());
+        g.drawRoundedRectangle (bar.reduced (0.4f), 6.0f, 0.8f);
+        const float mid = top + h * 0.5f;
+        const float hgt = h * 0.5f * (float) juce::jlimit (0.0, 1.0, std::fabs (v));
+        if (hgt > 0.3f)
         {
-            const juce::String one = juce::String::charToString (ch);
-            g.drawSingleLineText (one, juce::roundToInt (x), juce::roundToInt (baseline));
-            x += juce::GlyphArrangement::getStringWidth (f, one) + spacing;
+            g.setColour (lightColour (v).withAlpha (0.85f));
+            g.fillRoundedRectangle (v >= 0.0 ? juce::Rectangle<float> (cx - 6.0f, mid - hgt, 12.0f, hgt)
+                                             : juce::Rectangle<float> (cx - 6.0f, mid, 12.0f, hgt), juce::jmin (3.0f, hgt * 0.5f));
         }
+        g.setColour (gold().withAlpha (0.6f));
+        g.fillRect (cx - 10.0f, mid - 0.4f, 20.0f, 0.8f);
     }
-
-    void centredText (juce::Graphics& g, const juce::String& s, float cx, float baseline, float size, juce::Colour c)
-    {
-        g.setColour (c);
-        g.setFont (font (size));
-        g.drawText (s, juce::Rectangle<float> (cx - 110.0f, baseline - size, 220.0f, size + 4.0f), juce::Justification::centredBottom, false);
-    }
-
-    // A round light with a soft halo; level 0 to 1 decides how brightly it shines.
-    void drawLight (juce::Graphics& g, float cx, float cy, float radius, juce::Colour colour, double level)
-    {
-        const float lv = (float) juce::jlimit (0.0, 1.0, level);
-        if (lv > 0.15f)
-        {
-            g.setColour (colour.withAlpha (0.10f * lv));
-            g.fillEllipse (cx - radius - 5.0f, cy - radius - 5.0f, 2.0f * (radius + 5.0f), 2.0f * (radius + 5.0f));
-            g.setColour (colour.withAlpha (0.18f * lv));
-            g.fillEllipse (cx - radius - 3.0f, cy - radius - 3.0f, 2.0f * (radius + 3.0f), 2.0f * (radius + 3.0f));
-        }
-        g.setColour (knobFill);
-        g.fillEllipse (cx - radius, cy - radius, 2.0f * radius, 2.0f * radius);
-        g.setColour (colour.withAlpha (lightAlpha (lv)));
-        g.fillEllipse (cx - radius, cy - radius, 2.0f * radius, 2.0f * radius);
-    }
-
-    const char* kCardNames[3] = { "ripple", "tide", "glacier" };
 }
 
-// ================================================================================================
+juce::Font DriftStyle::font (float size, bool medium, float spacing)
+{
+    return make (medium ? faces().medium : faces().regular, size, spacing);
+}
+
+juce::Font DriftStyle::titleFont()
+{
+    return make (faces().title, titleSize, 8.0f);
+}
+
+// ================================================================================================ look
+
 DriftLookAndFeel::DriftLookAndFeel()
 {
-    setColour (juce::ComboBox::textColourId, text);
-    setColour (juce::ComboBox::arrowColourId, dim);
-    setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff383836));
-    setColour (juce::PopupMenu::textColourId, text);
-    setColour (juce::PopupMenu::highlightedBackgroundColourId, knobFill.brighter (0.25f));
-    setColour (juce::PopupMenu::highlightedTextColourId, bright);
-    setColour (juce::TextButton::textColourOffId, text);
-    setColour (juce::TextButton::textColourOnId, panel);
-    setColour (juce::Label::textColourId, text);
+    setColour (juce::PopupMenu::backgroundColourId, menu());
+    setColour (juce::PopupMenu::textColourId, text());
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, lampFill());
+    setColour (juce::PopupMenu::highlightedTextColourId, text());
+    setColour (juce::ComboBox::textColourId, text());
+    setColour (juce::ComboBox::backgroundColourId, panel());
+    setColour (juce::ComboBox::outlineColourId, gold());
+    setColour (juce::ComboBox::arrowColourId, gold());
+    setColour (juce::BubbleComponent::backgroundColourId, menu());
+    setColour (juce::BubbleComponent::outlineColourId, gold());
+    setColour (juce::TooltipWindow::textColourId, text());
+    setColour (juce::Label::textColourId, text());
 }
 
-void DriftLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float start, float end, juce::Slider& s)
+void DriftLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float start, float end, juce::Slider&)
 {
-    const float size = (float) juce::jmin (w, h) - 4.0f;
-    const auto centre = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).getCentre();
-    const float r = size * 0.5f;
-    g.setColour (knobFill);
-    g.fillEllipse (centre.x - r, centre.y - r, size, size);
-    g.setColour (dim);
-    g.drawEllipse (centre.x - r, centre.y - r, size, size, 1.5f);
-
-    const float angle = start + pos * (end - start);
-    const bool isSpeed = s.getName() == "speed";
-    const float len = r * 0.85f;
-    const juce::Point<float> tip (centre.x + len * std::sin (angle), centre.y - len * std::cos (angle));
-    g.setColour (isSpeed ? amber : bright);
-    g.drawLine ({ centre, tip }, isSpeed ? 3.0f : 2.5f);
-
-    if (! isSpeed)                                 // a small mark at the top: the knob's centre (zero)
+    const auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h);
+    const float u = juce::jmin (r.getWidth(), r.getHeight()) / 62.0f;     // one panel unit of the big knob
+    const auto c = r.getCentre();
+    auto disc = [&] (float radius, juce::Colour fill, juce::Colour line, float lw)
     {
+        g.setColour (fill);
+        g.fillEllipse (c.x - radius, c.y - radius, radius * 2.0f, radius * 2.0f);
         g.setColour (line);
-        g.fillEllipse (centre.x - 1.5f, centre.y - r - 5.0f, 3.0f, 3.0f);
-    }
+        g.drawEllipse (c.x - radius, c.y - radius, radius * 2.0f, radius * 2.0f, lw);
+    };
+    disc (22.0f * u, skirt(), skirtLine(), 1.2f * u);
+    disc (16.0f * u, cap(), capLine(), 0.8f * u);
+
+    const float a = start + pos * (end - start);
+    const float sx = std::sin (a), sy = -std::cos (a);
+    juce::Path p;
+    p.startNewSubPath (c.x + 5.0f * u * sx, c.y + 5.0f * u * sy);
+    p.lineTo (c.x + 15.0f * u * sx, c.y + 15.0f * u * sy);
+    g.setColour (pointer());
+    g.strokePath (p, juce::PathStrokeType (2.0f * u, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
-void DriftLookAndFeel::drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box)
+void DriftLookAndFeel::drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox&)
 {
-    auto b = juce::Rectangle<float> (0.5f, 0.5f, (float) w - 1.0f, (float) h - 1.0f);
-    g.setColour (box.isMouseOver() ? text.withAlpha (0.8f) : dim);
-    g.drawRoundedRectangle (b, 4.0f, 0.8f);
-    juce::Path arrow;
-    const float ax = (float) w - 12.0f, ay = (float) h * 0.5f;
-    arrow.addTriangle (ax - 4.0f, ay - 2.0f, ax + 4.0f, ay - 2.0f, ax, ay + 3.0f);
-    g.setColour (dim);
-    g.fillPath (arrow);
+    const auto r = juce::Rectangle<float> (0.0f, 0.0f, (float) w, (float) h).reduced (0.5f);
+    g.setColour (gold());
+    g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 0.8f);
+    juce::Path chevron;
+    const float cx = (float) w - 13.0f, cy = (float) h * 0.5f;
+    chevron.startNewSubPath (cx - 4.0f, cy - 2.5f);
+    chevron.lineTo (cx, cy + 2.5f);
+    chevron.lineTo (cx + 4.0f, cy - 2.5f);
+    g.strokePath (chevron, juce::PathStrokeType (0.9f));
 }
 
 void DriftLookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
 {
-    label.setBounds (4, 0, box.getWidth() - 20, box.getHeight());
-    label.setFont (getComboBoxFont (box));
+    label.setBorderSize (juce::BorderSize<int> (0));
+    label.setBounds (0, 0, box.getWidth() - 14, box.getHeight());
+    label.setJustificationType (juce::Justification::centred);
+    label.setFont (font (11.0f, false, 0.5f));
 }
 
-void DriftLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down)
+// The Hold button is a round lamp button with its label; the others are gold pills lit blue while on or pressed.
+void DriftLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool, bool down)
 {
-    auto r = b.getLocalBounds().toFloat().reduced (0.5f);
-    if (b.getToggleState() || (down && ! b.getClickingTogglesState()))
+    const auto bounds = b.getLocalBounds().toFloat();
+    const bool lit = b.getToggleState() || down;
+    const auto label = b.getButtonText().toUpperCase();
+    if (b.getComponentID() == "hold")
     {
-        g.setColour (amber);
-        g.fillRoundedRectangle (r, 4.0f);
+        const float cx = bounds.getX() + 20.0f, cy = bounds.getCentreY(), rr = 13.0f;
+        if (lit)
+        {
+            g.setColour (lamp().withAlpha (0.18f));
+            g.fillEllipse (cx - 19.0f, cy - 19.0f, 38.0f, 38.0f);
+            g.setColour (lampFill());
+            g.fillEllipse (cx - rr, cy - rr, rr * 2.0f, rr * 2.0f);
+            g.setColour (lamp());
+            g.drawEllipse (cx - rr, cy - rr, rr * 2.0f, rr * 2.0f, 1.4f);
+        }
+        else
+        {
+            g.setColour (skirt());
+            g.fillEllipse (cx - rr, cy - rr, rr * 2.0f, rr * 2.0f);
+            g.setColour (gold());
+            g.drawEllipse (cx - rr, cy - rr, rr * 2.0f, rr * 2.0f, 1.1f);
+        }
+        textIn (g, label, font (11.0f, false, 1.6f), cx + rr + 9.0f, cy + 4.0f, text(), juce::Justification::centredLeft);
+        return;
     }
-    else
+    const auto r = bounds.reduced (0.5f);
+    if (lit)
     {
-        g.setColour (over ? text.withAlpha (0.8f) : dim);
-        g.drawRoundedRectangle (r, 4.0f, 0.8f);
+        g.setColour (lampFill());
+        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
     }
+    g.setColour (lit ? lamp() : gold());
+    g.drawRoundedRectangle (r, r.getHeight() * 0.5f, lit ? 1.1f : 0.7f);
+    textIn (g, label, font (11.0f, false, 1.2f), r.getCentreX(), r.getCentreY() + 4.0f, text(), juce::Justification::centred);
 }
 
 // ================================================================================================
@@ -129,6 +205,15 @@ LightsLayer::LightsLayer (DriftProcessor& p) : proc (p)
     setOpaque (false);
     proc.copyTraces (traces, traceCounts);
     startTimerHz (30);
+}
+
+juce::Array<juce::Rectangle<int>> LightsLayer::liveAreas()
+{
+    juce::Array<juce::Rectangle<int>> a;
+    for (int c = 0; c < strangedrift::kNumCircuits; ++c) a.add (cardArea (c));
+    a.add (blendArea());
+    a.add (speedArea());
+    return a;
 }
 
 void LightsLayer::timerCallback()
@@ -182,39 +267,26 @@ void LightsLayer::paintLights (juce::Graphics& g, int card)
     const double values[3] = { x, y, -y };
     for (int col = 0; col < 3; ++col)
     {
-        const float cx = (float) columnX (card, col);
+        const float cx = columnX (card, col);
         const double v = values[col];
-        const auto colour = v >= 0.0 ? amber : blue;
-        centredText (g, labels[col], cx, 126.0f, 13.0f, text);
-        drawLight (g, cx, 150.0f, 11.0f, colour, std::fabs (v));
-
-        // The level bar: rises above its centre line (amber) or falls below it (blue).
-        const juce::Rectangle<float> bar (cx - 6.0f, 170.0f, 12.0f, 110.0f);
-        g.setColour (knobFill);
-        g.fillRoundedRectangle (bar, 6.0f);
-        const float hgt = 55.0f * (float) juce::jlimit (0.0, 1.0, std::fabs (v));
-        if (hgt > 0.3f)
-        {
-            g.setColour (colour.withAlpha (0.85f));
-            g.fillRoundedRectangle (v >= 0.0 ? juce::Rectangle<float> (cx - 6.0f, 225.0f - hgt, 12.0f, hgt)
-                                             : juce::Rectangle<float> (cx - 6.0f, 225.0f, 12.0f, hgt), juce::jmin (3.0f, hgt * 0.5f));
-        }
-        g.setColour (dim);
-        g.fillRect (cx - 10.0f, 224.6f, 20.0f, 0.8f);
-
-        const juce::String sub = col < 2 ? "CC " + juce::String (strangedrift::coarseCc (card * 2 + col)) : juce::String ("Y flipped");
-        centredText (g, sub, cx, 298.0f, 11.0f, dim);
+        textAt (g, labels[col], cx, labelY, text(), 11.0f, juce::Justification::centred, 2.0f);
+        drawLight (g, cx, lightY, 11.0f, lightColour (v), std::fabs (v));
+        drawBar (g, cx, barTop, barH, v);
+        const juce::String sub = col < 2 ? "CC " + juce::String (strangedrift::coarseCc (card * 2 + col)) : juce::String ("Y FLIPPED");
+        textAt (g, sub, cx, ccY, muted(), 11.0f, juce::Justification::centred, 1.0f);
     }
 }
 
 void LightsLayer::paintOrbit (juce::Graphics& g, int card)
 {
-    const juce::Rectangle<float> box ((float) kCardX[card] + 14.0f, 110.0f, (float) kCardW - 28.0f, 192.0f);
-    g.setColour (knobFill.withAlpha (0.55f));
+    const juce::Rectangle<float> box (cardX[card] + 14.0f, 100.0f, cardW - 28.0f, 192.0f);
+    g.setColour (panel());
     g.fillRoundedRectangle (box, 6.0f);
-    g.setColour (line);
-    g.fillRect (box.getCentreX() - 0.4f, box.getY() + 6.0f, 0.8f, box.getHeight() - 26.0f);
-    g.fillRect (box.getX() + 6.0f, box.getCentreY() - 0.4f, box.getWidth() - 12.0f, 0.8f);
+    g.setColour (gold().withAlpha (0.6f));
+    g.drawRoundedRectangle (box.reduced (0.3f), 6.0f, 0.6f);
+    g.setColour (gold().withAlpha (0.35f));
+    g.fillRect (box.getCentreX() - 0.3f, box.getY() + 6.0f, 0.6f, box.getHeight() - 12.0f);
+    g.fillRect (box.getX() + 6.0f, box.getCentreY() - 0.3f, box.getWidth() - 12.0f, 0.6f);
 
     auto px = [&] (float vx) { return box.getX() + 8.0f + (box.getWidth() - 16.0f) * 0.5f * (vx + 1.0f); };
     auto py = [&] (float vy) { return box.getBottom() - 8.0f - (box.getHeight() - 16.0f) * 0.5f * (vy + 1.0f); };
@@ -229,55 +301,59 @@ void LightsLayer::paintOrbit (juce::Graphics& g, int card)
         juce::Path p;
         p.startNewSubPath (px (t[(size_t) (a * 2)]), py (t[(size_t) (a * 2 + 1)]));
         for (int k = a + 1; k <= b; ++k) p.lineTo (px (t[(size_t) (k * 2)]), py (t[(size_t) (k * 2 + 1)]));
-        g.setColour (amber.withAlpha (0.10f + 0.70f * (float) (ch + 1) / (float) chunks));
+        g.setColour (text().withAlpha (0.10f + 0.70f * (float) (ch + 1) / (float) chunks));
         g.strokePath (p, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
     const float vx = proc.outputs[(size_t) (card * 2)].load(), vy = proc.outputs[(size_t) (card * 2 + 1)].load();
-    drawLight (g, px (vx), py (vy), 5.0f, vx >= 0.0f ? amber : blue, 1.0);
+    drawLamp (g, px (vx), py (vy), true, 3.6f);
 
-    g.setColour (dim);
-    g.setFont (font (11.0f));
-    g.drawText (utf8 ("X \xe2\x86\x94   Y \xe2\x86\x95"), juce::Rectangle<float> (box.getX(), 288.0f, box.getWidth(), 14.0f), juce::Justification::centred);
+    textAt (g, utf8 ("X ACROSS \xc2\xb7 Y UP"), cardX[card] + cardW * 0.5f, 308.0f, muted(), 11.0f, juce::Justification::centred, 1.0f);
 }
 
 void LightsLayer::paint (juce::Graphics& g)
 {
+    const auto clip = g.getClipBounds();
     const bool held = proc.held.load();
     const double speed = proc.speedNow.load();
 
     // Speed read-out.
-    centredText (g, std::fabs (speed - 1.0) < 0.005 ? utf8 ("1\xc3\x97 (as the module)") : DriftParams::speedFactorText (speed),
-                 70.0f, 176.0f, 12.0f, dim);
+    if (clip.intersects (speedArea()))
+        textAt (g, std::fabs (speed - 1.0) < 0.005 ? utf8 ("1\xc3\x97 (as the module)") : DriftParams::speedFactorText (speed),
+                speedX, speedY + 67.0f, muted(), 11.0f);
 
     for (int card = 0; card < 3; ++card)
     {
+        if (! clip.intersects (cardArea (card))) continue;
         // The trip time at this speed.
-        g.setColour (text);
-        g.setFont (font (13.0f));
         const juce::String trip = held ? juce::String ("held") : utf8 ("\xe2\x89\x88 ") + DriftParams::durationText (strangedrift::kTripSeconds[card] / speed);
-        g.drawText (trip, juce::Rectangle<float> ((float) kCardX[card] + 80.0f, 82.0f, 101.0f, 18.0f), juce::Justification::centredRight);
+        textAt (g, trip, cardX[card] + cardW - 14.0f, tripY, text(), 11.0f, juce::Justification::centredRight);
 
         if (orbits) paintOrbit (g, card);
         else paintLights (g, card);
     }
 
     // Blend + and blend -.
-    const double b = proc.outputs[strangedrift::kOutBlend].load();
-    const double plus = juce::jmax (0.0, b), minus = juce::jmax (0.0, -b);
-    drawLight (g, 55.0f, 338.0f, 11.0f, amber, plus);
-    drawLight (g, 115.0f, 338.0f, 11.0f, blue, minus);
-    for (int k = 0; k < 2; ++k)
+    if (clip.intersects (blendArea()))
     {
-        const float cx = k == 0 ? 55.0f : 115.0f;
-        const juce::Rectangle<float> bar (cx - 6.0f, 356.0f, 12.0f, 40.0f);
-        g.setColour (knobFill);
-        g.fillRoundedRectangle (bar, 6.0f);
-        const float hgt = 40.0f * (float) juce::jlimit (0.0, 1.0, k == 0 ? plus : minus);
-        if (hgt > 0.3f)
+        const double b = proc.outputs[strangedrift::kOutBlend].load();
+        const double plus = juce::jmax (0.0, b), minus = juce::jmax (0.0, -b);
+        drawLight (g, blendX[0], blendLightY, 11.0f, lamp(), plus);
+        drawLight (g, blendX[1], blendLightY, 11.0f, text(), minus);
+        for (int k = 0; k < 2; ++k)
         {
-            g.setColour ((k == 0 ? amber : blue).withAlpha (0.85f));
-            g.fillRoundedRectangle (k == 0 ? juce::Rectangle<float> (cx - 6.0f, 396.0f - hgt, 12.0f, hgt)
-                                           : juce::Rectangle<float> (cx - 6.0f, 356.0f, 12.0f, hgt), juce::jmin (6.0f, hgt * 0.5f));
+            const double v = k == 0 ? plus : minus;
+            const juce::Rectangle<float> bar (blendX[k] - 6.0f, blendBarTop, 12.0f, blendBarH);
+            g.setColour (skirt());
+            g.fillRoundedRectangle (bar, 6.0f);
+            g.setColour (skirtLine());
+            g.drawRoundedRectangle (bar.reduced (0.4f), 6.0f, 0.8f);
+            const float hgt = blendBarH * (float) juce::jlimit (0.0, 1.0, v);
+            if (hgt > 0.3f)
+            {
+                g.setColour ((k == 0 ? lamp() : text()).withAlpha (0.85f));
+                g.fillRoundedRectangle (k == 0 ? juce::Rectangle<float> (blendX[k] - 6.0f, blendBarTop + blendBarH - hgt, 12.0f, hgt)
+                                               : juce::Rectangle<float> (blendX[k] - 6.0f, blendBarTop, 12.0f, hgt), juce::jmin (6.0f, hgt * 0.5f));
+            }
         }
     }
 }
@@ -289,7 +365,11 @@ DriftPanel::DriftPanel (DriftProcessor& p)
     setLookAndFeel (&lnf);
     auto& vts = proc.getValueTreeState();
 
-    addAndMakeVisible (lights);                    // first, so the controls sit on top of it
+    backdrop.setBounds (0, 0, kWidth, kHeight);
+    backdrop.setInterceptsMouseClicks (false, false);
+    backdrop.setBufferedToImage (true);
+    addAndMakeVisible (backdrop);
+    addAndMakeVisible (lights);                    // before the controls, so they sit on top of it
 
     auto setupKnob = [this] (juce::Slider& k, const juce::String& name, double home)
     {
@@ -323,6 +403,7 @@ DriftPanel::DriftPanel (DriftProcessor& p)
     addAndMakeVisible (channelBox);
     channelAtt = std::make_unique<ComboAttachment> (vts, DriftParams::outChannel, channelBox);
 
+    holdButton.setComponentID ("hold");
     holdButton.setClickingTogglesState (true);
     addAndMakeVisible (holdButton);
     holdAtt = std::make_unique<ButtonAttachment> (vts, DriftParams::hold, holdButton);
@@ -379,89 +460,131 @@ std::vector<DriftPanel::ControlInfo> DriftPanel::controls()
              { &channelBox, DriftParams::outChannel } };
 }
 
-void DriftPanel::paint (juce::Graphics& g)
-{
-    g.fillAll (panel);
+// ------------------------------------------------------------------------------------------------ fixed artwork
 
-    // Header
-    g.setColour (bright);
-    drawSpaced (g, "strange drift", 20.0f, 40.0f, 22.0f, 7.0f);
-    g.setColour (dim);
-    g.setFont (font (13.0f));
-    g.drawText (utf8 ("three slow chaos circuits \xe2\x86\x92 MIDI CC"), juce::Rectangle<int> (getWidth() - 340, 24, 320, 18), juce::Justification::centredRight);
-    g.setColour (line);
-    g.fillRect (20.0f, 54.0f, (float) getWidth() - 40.0f, 0.6f);
+void DriftPanel::paintBackdrop (juce::Graphics& g)
+{
+    g.setColour (panel());
+    g.fillRoundedRectangle (getLocalBounds().toFloat(), 12.0f);
+
+    // Header: title between two ornament lines
+    textIn (g, "STRANGE DRIFT", titleFont(), 390.0f, titleBaseline, goldText(), juce::Justification::centred);
+    g.setColour (gold());
+    g.fillRect (146.0f, 24.6f, ornamentLeftEnd - 146.0f, 0.8f);
+    g.fillRect (ornamentRightStart, 24.6f, 634.0f - ornamentRightStart, 0.8f);
+    g.fillEllipse (144.2f, 23.2f, 3.6f, 3.6f);
+    g.fillEllipse (634.2f, 23.2f, 3.6f, 3.6f);
+    textAt (g, "PARTICLEDOTS", 22.0f, 29.0f, muted(), 11.0f, juce::Justification::centredLeft, 2.5f);
+    textAt (g, "v" + juce::String (JucePlugin_VersionString), 758.0f, 29.0f, muted(), 11.0f, juce::Justification::centredRight, 1.5f);
+
+    // Section frames, each with its title set into the top line
+    struct Frame { float x, y, w, h; const char* title; };
+    const Frame frames[] = { { 14.5f, frameTop, 133.5f, 202.0f, "SPEED" },
+                             { 14.5f, 276.5f, 133.5f, 160.0f, "BLEND" },
+                             { cardX[0], frameTop, cardW, frameBottom - frameTop, kCardNames[0] },
+                             { cardX[1], frameTop, cardW, frameBottom - frameTop, kCardNames[1] },
+                             { cardX[2], frameTop, cardW, frameBottom - frameTop, kCardNames[2] },
+                             { 14.5f, 450.5f, 430.0f, 38.0f, "MIDI OUT" },
+                             { 585.5f, 450.5f, 180.0f, 38.0f, "VIEW" } };
+    for (const auto& f : frames)
+    {
+        g.setColour (gold());
+        g.drawRoundedRectangle (f.x, f.y, f.w, f.h, 10.0f, 0.9f);
+        const juce::String t (f.title);
+        const float tw = widthOf (t, capsFont());
+        const float tx = f.x + 18.0f;
+        g.setColour (panel());
+        g.fillRect (tx - 6.0f, f.y - 5.0f, tw + 12.0f, 10.0f);
+        textIn (g, t, capsFont(), tx, f.y + 4.0f, goldText(), juce::Justification::centredLeft);
+    }
+
+    // The fixed parts of the flow lines: Speed moves all three circuits; the three circuits make the blend.
+    const float drops[3] = { cardX[0] + cardW - 30.0f, cardX[1] + cardW - 30.0f, cardX[2] + cardW - 30.0f };
+    stroke (g, run ({ { speedX + ringBig, speedY }, { 153.25f, speedY }, { 153.25f, laneTop }, { drops[2], laneTop }, { drops[2], frameTop } }));
+    for (int i = 0; i < 2; ++i)
+    {
+        stroke (g, run ({ { drops[i], laneTop }, { drops[i], frameTop } }));
+        junction (g, drops[i], laneTop);
+    }
+    node (g, 148.0f, speedY);
+    for (float dx : drops) node (g, dx, frameTop);
+
+    const float feeds[3] = { cardX[0] + 98.5f, cardX[1] + 98.5f, cardX[2] + 98.5f };
+    stroke (g, run ({ { feeds[2], frameBottom }, { feeds[2], laneBottom }, { 81.25f, laneBottom }, { 81.25f, frameBottom } }));
+    for (int i = 0; i < 2; ++i)
+    {
+        stroke (g, run ({ { feeds[i], frameBottom }, { feeds[i], laneBottom } }));
+        junction (g, feeds[i], laneBottom);
+    }
+    for (float fx : feeds) node (g, fx, frameBottom);
+    node (g, 81.25f, frameBottom);
+
+    // Knob range arcs (7:30 round to 4:30) with a dot at each end
+    auto arc = [&] (float cx, float cy, float R)
+    {
+        juce::Path a;
+        a.addCentredArc (cx, cy, R, R, 0.0f, juce::degreesToRadians (-135.0f), juce::degreesToRadians (135.0f), true);
+        g.setColour (gold());
+        g.strokePath (a, juce::PathStrokeType (0.9f));
+        const float d = R * 0.70710678f;
+        g.fillEllipse (cx - d - 1.8f, cy + d - 1.8f, 3.6f, 3.6f);
+        g.fillEllipse (cx + d - 1.8f, cy + d - 1.8f, 3.6f, 3.6f);
+    };
 
     // Speed
-    g.setColour (dim);
-    g.setFont (font (11.0f));
-    g.drawText (utf8 ("\xe2\x85\x9b\xc3\x97"), juce::Rectangle<float> (28.0f, 137.0f, 30.0f, 14.0f), juce::Justification::centredLeft);
-    g.drawText (utf8 ("512\xc3\x97"), juce::Rectangle<float> (82.0f, 137.0f, 30.0f, 14.0f), juce::Justification::centredRight);
-    centredText (g, "Speed", 70.0f, 160.0f, 13.0f, text);
+    arc (speedX, speedY, ringBig);
+    const float dd = ringBig * 0.70710678f;
+    textAt (g, utf8 ("\xe2\x85\x9b\xc3\x97"), speedX - dd, speedY + dd + 15.0f, muted(), 11.0f, juce::Justification::centred, 0.5f);
+    textAt (g, utf8 ("512\xc3\x97"), speedX + dd, speedY + dd + 15.0f, muted(), 11.0f, juce::Justification::centred, 0.5f);
+    textAt (g, "SPEED", speedX, speedY + 52.0f, text(), 11.0f, juce::Justification::centred, 2.0f);
 
-    // Blend box
-    auto blend = juce::Rectangle<float> (20.5f, 232.5f, 129.0f, 187.0f);
-    g.setColour (cardFill);
-    g.fillRoundedRectangle (blend, 8.0f);
-    g.setColour (line);
-    g.drawRoundedRectangle (blend, 8.0f, 1.0f);
-    g.setColour (text);
-    drawSpaced (g, "blend", 32.0f, 256.0f, 15.0f, 2.5f);
-    g.setColour (dim);
-    g.setFont (font (12.0f));
-    g.drawText ("tide + glacier", juce::Rectangle<float> (32.0f, 264.0f, 112.0f, 16.0f), juce::Justification::centredLeft);
-    g.drawText (utf8 ("\xe2\x88\x92 ripple (Z)"), juce::Rectangle<float> (32.0f, 280.0f, 112.0f, 16.0f), juce::Justification::centredLeft);
-    centredText (g, "+", 55.0f, 318.0f, 13.0f, text);
-    centredText (g, utf8 ("\xe2\x88\x92"), 115.0f, 318.0f, 13.0f, text);
-    centredText (g, "CC 112", 85.0f, 412.0f, 11.0f, dim);
+    // Blend
+    textAt (g, "TIDE + GLACIER", 81.25f, 298.0f, muted(), 11.0f, juce::Justification::centred, 1.0f);
+    textAt (g, utf8 ("\xe2\x88\x92 RIPPLE (Z)"), 81.25f, 311.0f, muted(), 11.0f, juce::Justification::centred, 1.0f);
+    textAt (g, "+", blendX[0], 335.0f, text(), 12.0f);
+    textAt (g, utf8 ("\xe2\x88\x92"), blendX[1], 335.0f, text(), 12.0f);
+    textAt (g, "CC 112", 81.25f, 426.0f, muted(), 11.0f, juce::Justification::centred, 1.0f);
 
-    // The three cards
+    // Circuits: the trip label, and ripple's and tide's Lean / Nudge
     for (int c = 0; c < 3; ++c)
     {
-        auto r = juce::Rectangle<float> ((float) kCardX[c] + 0.5f, (float) kCardY + 0.5f, (float) kCardW - 1.0f, (float) kCardH - 1.0f);
-        g.setColour (cardFill);
-        g.fillRoundedRectangle (r, 8.0f);
-        g.setColour (line);
-        g.drawRoundedRectangle (r, 8.0f, 1.0f);
-        g.setColour (text);
-        drawSpaced (g, kCardNames[c], (float) kCardX[c] + 14.0f, 96.0f, 15.0f, 2.5f);
+        textAt (g, "TRIP", cardX[c] + 14.0f, tripY, muted(), 11.0f, juce::Justification::centredLeft, 1.5f);
         if (c < 2)
         {
-            centredText (g, "Lean", (float) kCardX[c] + 50.0f, 378.0f, 12.0f, text);
-            centredText (g, utf8 ("Nudge \xe2\x88\x92 +"), (float) kCardX[c] + 145.0f, 378.0f, 12.0f, text);
+            const float lx = cardX[c] + leanDx, nx = cardX[c] + nudgeDx;
+            arc (lx, knobY, ringSmall);
+            arc (nx, knobY, ringSmall);
+            textAt (g, "LEAN", lx, knobY + 41.0f, text(), 11.0f, juce::Justification::centred, 2.0f);
+            textAt (g, utf8 ("\xe2\x88\x92  NUDGE  +"), nx, knobY + 41.0f, text(), 11.0f, juce::Justification::centred, 2.0f);
         }
         else
         {
-            centredText (g, "no controls:", (float) kCardX[c] + 97.0f, 346.0f, 12.0f, dim);
-            centredText (g, "left to wander on its own", (float) kCardX[c] + 97.0f, 364.0f, 12.0f, dim);
+            textAt (g, "NO CONTROLS:", cardX[c] + cardW * 0.5f, 350.0f, muted(), 11.0f, juce::Justification::centred, 1.5f);
+            textAt (g, "LEFT TO WANDER ON ITS OWN", cardX[c] + cardW * 0.5f, 368.0f, muted(), 11.0f, juce::Justification::centred, 0.6f);
         }
     }
 
-    // Footer
-    g.setColour (line);
-    g.fillRect (20.0f, 432.0f, (float) getWidth() - 40.0f, 0.6f);
-    g.setColour (dim);
-    g.setFont (font (13.0f));
-    g.drawText ("MIDI out: channel", juce::Rectangle<int> (20, 442, 110, 20), juce::Justification::centredLeft);
-    g.drawText (utf8 ("\xc2\xb7 14-bit CC \xc2\xb7 your notes pass through"), juce::Rectangle<int> (190, 442, 300, 20), juce::Justification::centredLeft);
-    g.drawText ("v" + juce::String (JucePlugin_VersionString), juce::Rectangle<int> (getWidth() - 120, 442, 100, 20), juce::Justification::centredRight);
+    // MIDI out
+    textAt (g, "CHANNEL", 32.0f, 474.5f, text(), 11.0f, juce::Justification::centredLeft, 1.6f);
+    textAt (g, utf8 ("14-BIT CC \xc2\xb7 YOUR NOTES PASS THROUGH"), 182.0f, 474.5f, muted(), 11.0f, juce::Justification::centredLeft, 1.2f);
 }
 
 void DriftPanel::resized()
 {
     lights.setBounds (getLocalBounds());
-    speedKnob.setBounds (36, 74, 68, 68);
-    holdButton.setBounds (20, 190, 58, 24);
-    newStartButton.setBounds (84, 190, 66, 24);
+    speedKnob.setBounds (juce::roundToInt (speedX - ringBig), juce::roundToInt (speedY - ringBig), 62, 62);
+    holdButton.setBounds (33, 190, 90, 34);
+    newStartButton.setBounds (36, 232, 90, 20);
     for (int c = 0; c < 2; ++c)
     {
-        leanKnobs[(size_t) c].setBounds (kCardX[c] + 29, 321, 42, 42);
-        nudgeKnobs[(size_t) c].setBounds (kCardX[c] + 124, 321, 42, 42);
-        nudgeFromBoxes[(size_t) c].setBounds (kCardX[c] + 14, 388, 167, 22);
+        const int fx = (int) cardX[c];                       // 158.5 -> 158: the knob centres below are whole numbers
+        leanKnobs[(size_t) c].setBounds (juce::roundToInt (cardX[c] + leanDx - ringSmall), juce::roundToInt (knobY - ringSmall), 48, 48);
+        nudgeKnobs[(size_t) c].setBounds (juce::roundToInt (cardX[c] + nudgeDx - ringSmall), juce::roundToInt (knobY - ringSmall), 48, 48);
+        nudgeFromBoxes[(size_t) c].setBounds (fx + 14, 404, (int) cardW - 28, 22);
     }
-    channelBox.setBounds (130, 441, 50, 22);
-    lightsButton.setBounds (560, 441, 58, 20);
-    orbitsButton.setBounds (622, 441, 58, 20);
+    channelBox.setBounds (110, 458, 54, 22);
+    lightsButton.setBounds (597, 458, 76, 22);
+    orbitsButton.setBounds (681, 458, 76, 22);
 }
 
 // ================================================================================================
@@ -484,7 +607,7 @@ DriftEditor::~DriftEditor() = default;
 
 void DriftEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (DriftStyle::panel);
+    g.fillAll (DriftStyle::panel());
 }
 
 void DriftEditor::resized()

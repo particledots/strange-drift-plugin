@@ -8,7 +8,7 @@ if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 endif()
 
-project(StrangeDrift VERSION 0.1.1 LANGUAGES C CXX)
+project(StrangeDrift VERSION 0.1.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,5 +38,14 @@ if(STRANGEDRIFT_BUILD_PLUGIN)
         )
         FetchContent_MakeAvailable(JUCE)
     endif()
+    # The panel's fonts (built into the plugin so it looks and measures the same on every Mac and in the checks).
+    juce_add_binary_data(DriftFonts
+        HEADER_NAME DriftFontData.h
+        NAMESPACE   DriftFontData
+        SOURCES
+            plugin/Fonts/SpaceGrotesk-Regular.ttf
+            plugin/Fonts/SpaceGrotesk-Medium.ttf
+            plugin/Fonts/Marcellus-Regular.ttf
+    )
     add_subdirectory(plugin)
 endif()
